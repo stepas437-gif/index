@@ -55,6 +55,11 @@
                         <textarea id="track-notes" name="notes" placeholder="Что важно услышать стримеру: настроение, идея, референсы, на что обратить внимание"></textarea>
                     </div>
                     <div class="field">
+                        <label for="track-telegram">Telegram для связи по этому треку</label>
+                        <input id="track-telegram" name="telegramUsername" type="text" inputmode="text" maxlength="32" placeholder="@username" autocomplete="off" spellcheck="false">
+                        <span class="field-hint">Не меняет Telegram в профиле и сохраняется только у этой загрузки.</span>
+                    </div>
+                    <div class="field">
                         <label for="audio-file">Аудио</label>
                         <input id="audio-file" name="audio" type="file" accept="*/*" required>
                         <span class="field-hint">MP3, WAV, OGG, OPUS, M4A, AAC, FLAC, AIFF, AMR, CAF, WMA и другие.</span>
@@ -121,10 +126,12 @@
                         <div>
                             <h4 class="track-title">${escapeHtml(track.title)}</h4>
                             <div class="track-meta">${escapeHtml(track.artist_name)} · ${formatDate(track.created_at)}</div>
+                            ${track.telegram_username ? `<div class="track-meta">Telegram для связи: <a class="author-link" href="https://t.me/${encodeURIComponent(track.telegram_username)}" target="_blank" rel="noreferrer">@${escapeHtml(track.telegram_username)}</a></div>` : ''}
                             <div class="track-badges">
                                 <span class="status-badge ${track.status === 'evaluated' ? 'status-evaluated' : 'status-new'}">
                                     ${statusLabel(track.status)}
                                 </span>
+                                ${track.status !== 'evaluated' && Number(track.queue_position) > 0 ? `<span class="queue-position-badge">№${escapeHtml(track.queue_position)} в очереди</span>` : ''}
                                 ${renderNominationBadges(track)}
                             </div>
                         </div>

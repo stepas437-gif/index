@@ -170,6 +170,7 @@
                                 <span class="status-badge ${track.status === 'evaluated' ? 'status-evaluated' : 'status-new'}">
                                     ${statusLabel(track.status)}
                                 </span>
+                                ${track.status !== 'evaluated' && Number(track.queue_position) > 0 ? `<span class="queue-position-badge">№${escapeHtml(track.queue_position)} в очереди</span>` : ''}
                             </div>
                             <p class="muted">${escapeHtml(track.notes || 'Автор не оставил комментарий к релизу.')}</p>
                         </div>

@@ -1070,6 +1070,7 @@ async function bootstrap() {
             title TEXT NOT NULL,
             artist_name TEXT NOT NULL,
             notes TEXT,
+            telegram_username TEXT,
             file_path TEXT NOT NULL,
             cover_path TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'new',
@@ -1131,6 +1132,9 @@ async function bootstrap() {
     }
     if (!trackColumnNames.has('notes')) {
         await dbRun('ALTER TABLE tracks ADD COLUMN notes TEXT');
+    }
+    if (!trackColumnNames.has('telegram_username')) {
+        await dbRun('ALTER TABLE tracks ADD COLUMN telegram_username TEXT');
     }
     if (!trackColumnNames.has('created_at')) {
         await dbRun("ALTER TABLE tracks ADD COLUMN created_at TEXT DEFAULT ''");
@@ -1998,6 +2002,7 @@ app.post(
         try {
             const title = String(req.body.title || '').trim();
             const notes = String(req.body.notes || '').trim();
+            const telegramUsername = normalizeTelegramUsername(req.body.telegramUsername);
             const audioFile = req.files && req.files.audio ? req.files.audio[0] : null;
             const coverFile = req.files && req.files.cover ? req.files.cover[0] : null;
             const artistName = String(req.user.displayName || '').trim();
@@ -2020,6 +2025,14 @@ app.post(
                 return;
             }
 
+            if (telegramUsername && !isValidTelegramUsername(telegramUsername)) {
+                cleanupUploadedFiles(req.files);
+                res.status(400).json({
+                    error: 'Telegram должен быть username из 5–32 символов: латинские буквы, цифры и _.'
+                });
+                return;
+            }
+
             if (!validateStoredUpload(audioFile, 'audio') || !validateStoredUpload(coverFile, 'image')) {
                 cleanupUploadedFiles(req.files);
                 res.status(400).json({ error: 'Один из загруженных файлов не прошёл проверку безопасности.' });
@@ -2028,9 +2041,19 @@ app.post(
 
             const createdAt = new Date().toISOString();
             const result = await dbRun(
-                `INSERT INTO tracks (user_id, title, artist_name, notes, file_path, cover_path, status, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, 'new', ?)`,
-                [req.user.id, title, artistName, notes, audioFile.filename, coverFile.filename, createdAt]
+                `INSERT INTO tracks
+                 (user_id, title, artist_name, notes, telegram_username, file_path, cover_path, status, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?)`,
+                [
+                    req.user.id,
+                    title,
+                    artistName,
+                    notes,
+                    telegramUsername || null,
+                    audioFile.filename,
+                    coverFile.filename,
+                    createdAt
+                ]
             );
 
             res.status(201).json({
@@ -2046,7 +2069,17 @@ app.post(
 app.get('/api/my-tracks', requireVerified, requireRole(['author', 'streamer']), async (req, res, next) => {
     try {
         const rows = await dbAll(
-            `SELECT t.id, t.title, t.artist_name, t.notes, t.file_path, t.cover_path, t.status, t.created_at,
+            `SELECT t.id, t.title, t.artist_name, t.notes, t.telegram_username,
+                    t.file_path, t.cover_path, t.status, t.created_at,
+                    CASE WHEN t.status = 'new' THEN (
+                        SELECT COUNT(*) + 1
+                        FROM tracks pending
+                        WHERE pending.status = 'new'
+                          AND (
+                              pending.created_at > t.created_at
+                              OR (pending.created_at = t.created_at AND pending.id > t.id)
+                          )
+                    ) ELSE NULL END AS queue_position,
                     e.lyrics, e.sound, e.individuality, e.structure, e.vibe,
                     e.best_track, e.best_producer, e.best_artist, e.comment
              FROM tracks t
@@ -2109,15 +2142,25 @@ app.post('/api/tracks/:id/delete', requireVerified, requireRole(['author', 'stre
 app.get('/api/admin/tracks', requireVerified, requireRole(['streamer']), async (req, res, next) => {
     try {
         const rows = await dbAll(
-            `SELECT t.id, t.title, t.artist_name, t.notes, t.file_path, t.cover_path, t.status, t.created_at,
+            `SELECT t.id, t.title, t.artist_name, t.notes, t.telegram_username,
+                    t.file_path, t.cover_path, t.status, t.created_at,
+                    CASE WHEN t.status = 'new' THEN (
+                        SELECT COUNT(*) + 1
+                        FROM tracks pending
+                        WHERE pending.status = 'new'
+                          AND (
+                              pending.created_at > t.created_at
+                              OR (pending.created_at = t.created_at AND pending.id > t.id)
+                          )
+                    ) ELSE NULL END AS queue_position,
                     u.id as author_id, u.display_name as author_name, u.avatar_path as author_avatar,
-                    u.telegram_username as author_telegram,
+                    t.telegram_username as author_telegram,
                     e.lyrics, e.sound, e.individuality, e.structure, e.vibe,
                     e.best_track, e.best_producer, e.best_artist, e.comment
              FROM tracks t
              JOIN users u ON u.id = t.user_id
              LEFT JOIN evaluations e ON e.track_id = t.id
-             ORDER BY CASE WHEN t.status = 'new' THEN 0 ELSE 1 END ASC, t.created_at DESC`
+             ORDER BY CASE WHEN t.status = 'new' THEN 0 ELSE 1 END ASC, t.created_at DESC, t.id DESC`
         );
 
         res.json(rows);
@@ -2378,7 +2421,7 @@ app.get('/api/results', requireVerified, async (req, res, next) => {
         const rows = await dbAll(
             `SELECT t.id, t.title, t.artist_name, t.cover_path, t.created_at,
                     u.id as author_id, u.display_name as author_name, u.avatar_path as author_avatar,
-                    CASE WHEN ? = 'streamer' THEN u.telegram_username ELSE NULL END as author_telegram,
+                    CASE WHEN ? = 'streamer' THEN t.telegram_username ELSE NULL END as author_telegram,
                     e.lyrics, e.sound, e.individuality, e.structure, e.vibe,
                     e.best_track, e.best_producer, e.best_artist, e.comment,
                     (e.lyrics + e.sound + e.individuality + e.structure + e.vibe) AS total_score
