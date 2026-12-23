@@ -1461,11 +1461,50 @@ app.get('/api/profile', requireAuth, async (req, res, next) => {
             'SELECT id, email, display_name, role, verified, avatar_path, telegram_username, pending_email, created_at FROM users WHERE id = ?',
             [req.user.id]
         );
-        const tracksRow = await dbGet('SELECT COUNT(*) as count FROM tracks WHERE user_id = ?', [req.user.id]);
-        const evaluationsRow =
-            req.user.role === 'streamer'
-                ? await dbGet('SELECT COUNT(*) as count FROM evaluations WHERE streamer_id = ?', [req.user.id])
-                : { count: 0 };
+        const ownedTracks = await dbAll(
+            `SELECT t.id, t.title, t.artist_name, t.notes, t.telegram_username,
+                    t.file_path, t.cover_path, t.status, t.created_at,
+                    CASE WHEN t.status = 'new' THEN (
+                        SELECT COUNT(*) + 1
+                        FROM tracks pending
+                        WHERE pending.status = 'new'
+                          AND (
+                              pending.created_at < t.created_at
+                              OR (pending.created_at = t.created_at AND pending.id < t.id)
+                          )
+                    ) ELSE NULL END AS queue_position,
+                    e.lyrics, e.sound, e.individuality, e.structure, e.vibe,
+                    e.best_track, e.best_producer, e.best_artist, e.comment,
+                    CASE WHEN e.track_id IS NULL THEN NULL
+                         ELSE (e.lyrics + e.sound + e.individuality + e.structure + e.vibe)
+                    END AS total_score
+             FROM tracks t
+             LEFT JOIN evaluations e ON e.track_id = t.id
+             WHERE t.user_id = ?
+             ORDER BY t.created_at DESC, t.id DESC`,
+            [req.user.id]
+        );
+
+        const evaluatedTracks = await dbAll(
+            `SELECT t.id, t.title, t.artist_name, t.cover_path, t.created_at,
+                    e.lyrics, e.sound, e.individuality, e.structure, e.vibe,
+                    e.best_track, e.best_producer, e.best_artist, e.comment,
+                    (e.lyrics + e.sound + e.individuality + e.structure + e.vibe) AS total_score
+             FROM tracks t
+             JOIN evaluations e ON e.track_id = t.id
+             WHERE ${req.user.role === 'streamer' ? 'e.streamer_id = ?' : 't.user_id = ?'}
+             ORDER BY t.created_at DESC, t.id DESC`,
+            [req.user.id]
+        );
+
+        const evaluatedStats = await dbGet(
+            `SELECT COUNT(*) AS evaluated_count,
+                    COALESCE(AVG(e.lyrics + e.sound + e.individuality + e.structure + e.vibe), 0) AS average_score
+             FROM tracks t
+             JOIN evaluations e ON e.track_id = t.id
+             WHERE ${req.user.role === 'streamer' ? 'e.streamer_id = ?' : 't.user_id = ?'}`,
+            [req.user.id]
+        );
 
         res.json({
             user: {
@@ -1473,9 +1512,13 @@ app.get('/api/profile', requireAuth, async (req, res, next) => {
                 pendingEmail: userRow.pending_email || null
             },
             stats: {
-                tracks: tracksRow ? tracksRow.count : 0,
-                evaluations: evaluationsRow ? evaluationsRow.count : 0
-            }
+                tracks: ownedTracks.length,
+                evaluations: evaluatedStats ? evaluatedStats.evaluated_count : 0,
+                evaluatedTracks: evaluatedStats ? evaluatedStats.evaluated_count : 0,
+                averageScore: evaluatedStats ? Number(evaluatedStats.average_score || 0) : 0
+            },
+            ownedTracks,
+            evaluatedTracks
         });
     } catch (error) {
         next(error);
@@ -2076,8 +2119,8 @@ app.get('/api/my-tracks', requireVerified, requireRole(['author', 'streamer']), 
                         FROM tracks pending
                         WHERE pending.status = 'new'
                           AND (
-                              pending.created_at > t.created_at
-                              OR (pending.created_at = t.created_at AND pending.id > t.id)
+                              pending.created_at < t.created_at
+                              OR (pending.created_at = t.created_at AND pending.id < t.id)
                           )
                     ) ELSE NULL END AS queue_position,
                     e.lyrics, e.sound, e.individuality, e.structure, e.vibe,
@@ -2149,8 +2192,8 @@ app.get('/api/admin/tracks', requireVerified, requireRole(['streamer']), async (
                         FROM tracks pending
                         WHERE pending.status = 'new'
                           AND (
-                              pending.created_at > t.created_at
-                              OR (pending.created_at = t.created_at AND pending.id > t.id)
+                              pending.created_at < t.created_at
+                              OR (pending.created_at = t.created_at AND pending.id < t.id)
                           )
                     ) ELSE NULL END AS queue_position,
                     u.id as author_id, u.display_name as author_name, u.avatar_path as author_avatar,
@@ -2160,7 +2203,7 @@ app.get('/api/admin/tracks', requireVerified, requireRole(['streamer']), async (
              FROM tracks t
              JOIN users u ON u.id = t.user_id
              LEFT JOIN evaluations e ON e.track_id = t.id
-             ORDER BY CASE WHEN t.status = 'new' THEN 0 ELSE 1 END ASC, t.created_at DESC, t.id DESC`
+             ORDER BY CASE WHEN t.status = 'new' THEN 0 ELSE 1 END ASC, t.created_at ASC, t.id ASC`
         );
 
         res.json(rows);
@@ -2459,11 +2502,23 @@ app.get('/api/users/:id', requireAuth, async (req, res, next) => {
         const tracks = await dbAll(
             `SELECT t.id, t.title, t.notes, t.cover_path, t.file_path, t.status, t.created_at,
                     e.lyrics, e.sound, e.individuality, e.structure, e.vibe,
-                    e.best_track, e.best_producer, e.best_artist, e.comment
+                    e.best_track, e.best_producer, e.best_artist, e.comment,
+                    CASE WHEN e.track_id IS NULL THEN NULL
+                         ELSE (e.lyrics + e.sound + e.individuality + e.structure + e.vibe)
+                    END AS total_score
              FROM tracks t
              LEFT JOIN evaluations e ON e.track_id = t.id
              WHERE t.user_id = ?
-             ORDER BY t.created_at DESC`,
+             ORDER BY t.created_at DESC, t.id DESC`,
+            [userId]
+        );
+
+        const evaluatedStats = await dbGet(
+            `SELECT COUNT(*) AS evaluated_count,
+                    COALESCE(AVG(e.lyrics + e.sound + e.individuality + e.structure + e.vibe), 0) AS average_score
+             FROM tracks t
+             JOIN evaluations e ON e.track_id = t.id
+             WHERE t.user_id = ?`,
             [userId]
         );
 
@@ -2482,7 +2537,8 @@ app.get('/api/users/:id', requireAuth, async (req, res, next) => {
             },
             stats: {
                 tracks: tracks.length,
-                evaluated: tracks.filter((track) => track.status === 'evaluated').length
+                evaluated: evaluatedStats ? evaluatedStats.evaluated_count : 0,
+                averageScore: evaluatedStats ? Number(evaluatedStats.average_score || 0) : 0
             },
             tracks
         });

@@ -52,13 +52,14 @@
                 <div id="podium" class="podium-grid"></div>
             </section>
 
-            <section class="glass-panel panel results-table-panel">
-                <div class="leaderboard-head">
-                    <div>
+            <details class="glass-panel panel results-table-panel collapsible-panel">
+                <summary class="collapsible-summary">
+                    <span>
                         <span class="eyebrow">Общая таблица</span>
-                        <h3>Рейтинг треков</h3>
-                    </div>
-                </div>
+                        <strong>Рейтинг треков</strong>
+                    </span>
+                </summary>
+                <div id="results-evaluation-filters"></div>
                 <div class="leaderboard">
                     <table>
                         <thead>
@@ -73,7 +74,7 @@
                         <tbody id="leaderboard-body"></tbody>
                     </table>
                 </div>
-            </section>
+            </details>
         </section>
 
         <footer class="site-footer">
@@ -115,6 +116,7 @@
         const nominationsRoot = document.getElementById('nominations');
         const podiumRoot = document.getElementById('podium');
         const leaderboardBody = document.getElementById('leaderboard-body');
+        let resultTracks = [];
 
         const nominationTypes = [
             { key: 'best_track', label: 'Лучший трек' },
@@ -213,6 +215,14 @@
             `;
         }
 
+        function renderLeaderboard() {
+            const tracks = filterEvaluationTracks(resultTracks, 'results');
+            leaderboardBody.innerHTML = tracks.length
+                ? tracks.map(renderRow).join('')
+                : '<tr><td colspan="5"><div class="empty-state">По выбранным фильтрам треков не найдено.</div></td></tr>';
+            applyRevealAnimations(document.querySelector('.results-table-panel'));
+        }
+
         function renderResults(tracks) {
             const nominationMap = new Map();
             tracks.forEach((track) => {
@@ -228,7 +238,8 @@
                 .join('');
 
             podiumRoot.innerHTML = tracks.slice(0, 3).map(renderPodium).join('');
-            leaderboardBody.innerHTML = tracks.map(renderRow).join('');
+            resultTracks = tracks;
+            renderLeaderboard();
             applyRevealAnimations(nominationsRoot);
             applyRevealAnimations(podiumRoot);
             applyRevealAnimations(document.querySelector('.results-table-panel'));
@@ -238,11 +249,12 @@
             try {
                 const tracks = await apiFetch('/api/results');
                 if (!tracks.length) {
+                    resultTracks = [];
                     nominationsRoot.innerHTML = nominationTypes
                         .map((type) => renderNominationCard(type, null))
                         .join('');
                     podiumRoot.innerHTML = '<div class="empty-state">Пока нет оценённых треков.</div>';
-                    leaderboardBody.innerHTML = '<tr><td colspan="5"><div class="empty-state">Как только появятся первые разборы, здесь соберётся общая таблица.</div></td></tr>';
+                    renderLeaderboard();
                     applyRevealAnimations(nominationsRoot);
                     applyRevealAnimations(podiumRoot);
                     applyRevealAnimations(document.querySelector('.results-table-panel'));
@@ -261,6 +273,9 @@
         }
 
         (async () => {
+            document.getElementById('results-evaluation-filters').innerHTML = evaluationFiltersMarkup('results');
+            bindEvaluationFilters('results', renderLeaderboard);
+
             const user = await guardPage({
                 activePath: '/results.html',
                 roles: ['author', 'viewer', 'streamer'],

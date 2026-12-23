@@ -58,7 +58,11 @@
                     </div>
                     <div class="profile-stat">
                         <strong id="evaluations-count">0</strong>
-                        <span class="muted">оценок сохранено</span>
+                        <span class="muted">треков оценено</span>
+                    </div>
+                    <div class="profile-stat">
+                        <strong id="profile-average-score">—</strong>
+                        <span class="muted">средняя оценка</span>
                     </div>
                 </div>
 
@@ -110,6 +114,54 @@
             </section>
         </section>
 
+        <section class="profile-sections">
+            <details class="glass-panel panel collapsible-panel">
+                <summary class="collapsible-summary">
+                    <span>
+                        <span class="eyebrow">История оценок</span>
+                        <strong>Оценённые треки</strong>
+                    </span>
+                </summary>
+                <div id="profile-evaluation-filters"></div>
+                <div class="leaderboard profile-table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Трек</th>
+                                <th>Дата загрузки</th>
+                                <th>Критерии</th>
+                                <th>Оценка</th>
+                            </tr>
+                        </thead>
+                        <tbody id="profile-evaluated-body"></tbody>
+                    </table>
+                </div>
+            </details>
+
+            <details class="glass-panel panel collapsible-panel">
+                <summary class="collapsible-summary">
+                    <span>
+                        <span class="eyebrow">Мои загрузки</span>
+                        <strong>Лента отправленных треков</strong>
+                    </span>
+                </summary>
+                <div id="profile-uploaded-tracks" class="tracks-stack"></div>
+            </details>
+
+            <section class="glass-panel panel criteria-panel">
+                <span class="eyebrow">Как ставится оценка</span><br>
+                <h3>Критерии стримера</h3>
+                <p class="panel-subtitle">Каждый критерий оценивается от 1 до 10 баллов. Итоговая оценка — сумма пяти критериев, максимум 50.</p>
+                <ul class="criteria-list">
+                    <li><strong>Текст и рифмы</strong><span>Смысл, образность, рифмовка, подача текста и запоминаемость строк.</span></li>
+                    <li><strong>Продакшн и звук</strong><span>Сведение, мастеринг, баланс инструментов и качество звучания.</span></li>
+                    <li><strong>Индивидуальность</strong><span>Узнаваемость, собственный стиль и отличие от похожих работ.</span></li>
+                    <li><strong>Структура</strong><span>Развитие трека, логика частей, динамика и цельность композиции.</span></li>
+                    <li><strong>Вайб</strong><span>Общее настроение, энергия и то, насколько трек работает как цельное впечатление.</span></li>
+                </ul>
+            </section>
+        </section>
+
         <footer class="site-footer">
             <div class="footer-grid">
                 <div class="footer-brand">
@@ -148,7 +200,12 @@
         const message = document.getElementById('profile-message');
         const form = document.getElementById('profile-form');
         const avatarForm = document.getElementById('avatar-form');
+        const evaluatedBody = document.getElementById('profile-evaluated-body');
+        const uploadedTracksRoot = document.getElementById('profile-uploaded-tracks');
         let currentUser = null;
+        let evaluatedTracks = [];
+        let ownedTracks = [];
+        let trackCommentsByTrackId = new Map();
 
         function buildExtraLinks(links) {
             if (!Array.isArray(links) || !links.length) {
@@ -159,6 +216,85 @@
                 .map((link) => `<div><a href="${link.url}" target="_blank" rel="noreferrer">${link.label}</a></div>`)
                 .join('');
         }
+
+        function commentsForTrack(trackId) {
+            return trackCommentsByTrackId.get(Number(trackId)) || [];
+        }
+
+        function renderNominationBadges(track) {
+            return trackNominationKeys(track)
+                .map((key) => `<span class="nomination-badge">${escapeHtml(nominationLabel(key))}</span>`)
+                .join('');
+        }
+
+        function renderEvaluationRow(track) {
+            return `
+                <tr>
+                    <td><strong>${escapeHtml(track.title)}</strong><div class="track-meta">${escapeHtml(track.artist_name || '')}</div></td>
+                    <td>${formatDate(track.created_at)}</td>
+                    <td><div class="table-score-details">Текст: ${track.lyrics} · Звук: ${track.sound} · Индивидуальность: ${track.individuality} · Структура: ${track.structure} · Вайб: ${track.vibe}</div></td>
+                    <td><span class="score">${Number(track.total_score || 0)}/50</span></td>
+                </tr>
+            `;
+        }
+
+        function renderEvaluatedTable() {
+            const tracks = filterEvaluationTracks(evaluatedTracks, 'profile');
+            evaluatedBody.innerHTML = tracks.length
+                ? tracks.map(renderEvaluationRow).join('')
+                : '<tr><td colspan="4"><div class="empty-state">По выбранным фильтрам оценённых треков нет.</div></td></tr>';
+            applyRevealAnimations(evaluatedBody);
+        }
+
+        function renderOwnedTrack(track) {
+            const score = track.total_score !== null && track.total_score !== undefined
+                ? `${track.total_score}/50`
+                : 'Ещё не разобран';
+            const canDelete = currentUser && ['author', 'streamer'].includes(currentUser.role);
+
+            return `
+                <article class="track-card" id="profile-track-${track.id}">
+                    ${canDelete ? `<button class="track-delete-button" type="button" aria-label="Удалить трек" title="Удалить трек" onclick="deleteProfileTrack(${track.id})">×</button>` : ''}
+                    <div class="track-head">
+                        <img class="cover" src="/uploads/${escapeHtml(track.cover_path)}" alt="Обложка ${escapeHtml(track.title)}">
+                        <div>
+                            <h4 class="track-title">${escapeHtml(track.title)}</h4>
+                            <div class="track-meta">${escapeHtml(track.artist_name || '')} · ${formatDate(track.created_at)}</div>
+                            ${track.telegram_username ? `<div class="track-meta">Telegram для связи: <a class="author-link" href="https://t.me/${encodeURIComponent(track.telegram_username)}" target="_blank" rel="noreferrer">@${escapeHtml(track.telegram_username)}</a></div>` : ''}
+                            <div class="track-badges">
+                                <span class="status-badge ${track.status === 'evaluated' ? 'status-evaluated' : 'status-new'}">${statusLabel(track.status)}</span>
+                                ${track.status !== 'evaluated' && Number(track.queue_position) > 0 ? `<span class="queue-position-badge">№${escapeHtml(track.queue_position)} в очереди</span>` : ''}
+                                ${renderNominationBadges(track)}
+                            </div>
+                        </div>
+                    </div>
+                    <audio class="audio" id="audio-track-${track.id}" controls src="/uploads/${escapeHtml(track.file_path)}"></audio>
+                    <p class="muted">${escapeHtml(track.notes || 'Комментарий к треку не добавлен.')}</p>
+                    <div class="mini-card">
+                        <strong>${score}</strong>
+                        <span>${track.comment ? `Комментарий стримера: ${escapeHtml(track.comment)}` : 'Комментарий стримера появится после разбора.'}</span>
+                    </div>
+                    ${trackCommentBoardMarkup(track.id, commentsForTrack(track.id))}
+                </article>
+            `;
+        }
+
+        async function deleteProfileTrack(trackId) {
+            const card = document.getElementById(`profile-track-${trackId}`);
+            const title = card?.querySelector('.track-title')?.textContent?.trim() || 'этот трек';
+            if (!window.confirm(`Удалить трек «${title}» из истории и базы данных?`)) {
+                return;
+            }
+
+            try {
+                await apiFetch(`/api/tracks/${trackId}/delete`, { method: 'POST' });
+                await loadProfile();
+            } catch (error) {
+                window.alert(error.message);
+            }
+        }
+
+        window.deleteProfileTrack = deleteProfileTrack;
 
         function fillProfile(payload) {
             const user = payload.user;
@@ -171,6 +307,9 @@
             document.getElementById('profile-created').textContent = formatDate(user.createdAt);
             document.getElementById('tracks-count').textContent = String(payload.stats.tracks || 0);
             document.getElementById('evaluations-count').textContent = String(payload.stats.evaluations || 0);
+            document.getElementById('profile-average-score').textContent = payload.stats.averageScore
+                ? `${Number(payload.stats.averageScore).toFixed(1)}/50`
+                : '—';
             document.getElementById('profile-display-name').value = user.displayName || '';
             document.getElementById('profile-email-edit').value = user.email || '';
             document.getElementById('profile-telegram').value = user.telegramUsername ? `@${user.telegramUsername}` : '';
@@ -181,7 +320,16 @@
 
         async function loadProfile() {
             const payload = await apiFetch('/api/profile');
+            evaluatedTracks = Array.isArray(payload.evaluatedTracks) ? payload.evaluatedTracks : [];
+            ownedTracks = Array.isArray(payload.ownedTracks) ? payload.ownedTracks : [];
+            trackCommentsByTrackId = await loadTrackCommentsMap(ownedTracks.map((track) => track.id));
             fillProfile(payload);
+            renderEvaluatedTable();
+            uploadedTracksRoot.innerHTML = ownedTracks.length
+                ? ownedTracks.map(renderOwnedTrack).join('')
+                : '<div class="empty-state">Пока нет загруженных треков.</div>';
+            bindTrackCommentBoards(uploadedTracksRoot);
+            applyRevealAnimations(uploadedTracksRoot);
         }
 
         avatarForm.addEventListener('submit', async (event) => {
@@ -229,6 +377,9 @@
         });
 
         (async () => {
+            document.getElementById('profile-evaluation-filters').innerHTML = evaluationFiltersMarkup('profile');
+            bindEvaluationFilters('profile', renderEvaluatedTable);
+
             const user = await guardPage({
                 activePath: '/profile.html',
                 roles: ['author', 'viewer', 'streamer'],

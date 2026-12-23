@@ -256,6 +256,86 @@ function formatDate(iso) {
     }).format(date);
 }
 
+function evaluationFiltersMarkup(prefix) {
+    return `
+        <div class="evaluation-filters" data-evaluation-filters="${escapeHtml(prefix)}">
+            <div class="field">
+                <label for="${escapeHtml(prefix)}-sort-by">Сортировать по</label>
+                <select id="${escapeHtml(prefix)}-sort-by" data-filter-sort-by>
+                    <option value="date">Дате загрузки</option>
+                    <option value="score">Оценке</option>
+                </select>
+            </div>
+            <div class="field">
+                <label for="${escapeHtml(prefix)}-direction">Порядок</label>
+                <select id="${escapeHtml(prefix)}-direction" data-filter-direction>
+                    <option value="desc">По убыванию</option>
+                    <option value="asc">По возрастанию</option>
+                </select>
+            </div>
+            <div class="field">
+                <label for="${escapeHtml(prefix)}-from">С даты</label>
+                <input id="${escapeHtml(prefix)}-from" type="date" data-filter-from>
+            </div>
+            <div class="field">
+                <label for="${escapeHtml(prefix)}-to">По дату</label>
+                <input id="${escapeHtml(prefix)}-to" type="date" data-filter-to>
+            </div>
+            <button type="button" class="secondary" data-filter-reset>Сбросить</button>
+        </div>
+    `;
+}
+
+function filterEvaluationTracks(tracks, prefix) {
+    const root = document.querySelector(`[data-evaluation-filters="${CSS.escape(prefix)}"]`);
+    if (!root) {
+        return Array.isArray(tracks) ? [...tracks] : [];
+    }
+
+    const sortBy = root.querySelector('[data-filter-sort-by]')?.value || 'date';
+    const direction = root.querySelector('[data-filter-direction]')?.value || 'desc';
+    const from = root.querySelector('[data-filter-from]')?.value || '';
+    const to = root.querySelector('[data-filter-to]')?.value || '';
+    const sign = direction === 'asc' ? 1 : -1;
+
+    return (Array.isArray(tracks) ? tracks : [])
+        .filter((track) => {
+            const date = String(track.created_at || '').slice(0, 10);
+            return (!from || date >= from) && (!to || date <= to);
+        })
+        .sort((left, right) => {
+            const leftValue = sortBy === 'score'
+                ? Number(left.total_score || 0)
+                : new Date(left.created_at || 0).getTime();
+            const rightValue = sortBy === 'score'
+                ? Number(right.total_score || 0)
+                : new Date(right.created_at || 0).getTime();
+
+            if (leftValue !== rightValue) {
+                return (leftValue - rightValue) * sign;
+            }
+
+            return (Number(left.id) - Number(right.id)) * sign;
+        });
+}
+
+function bindEvaluationFilters(prefix, render) {
+    const root = document.querySelector(`[data-evaluation-filters="${CSS.escape(prefix)}"]`);
+    if (!root || root.dataset.filtersReady === '1') {
+        return;
+    }
+
+    root.dataset.filtersReady = '1';
+    root.addEventListener('change', render);
+    root.querySelector('[data-filter-reset]')?.addEventListener('click', () => {
+        root.querySelector('[data-filter-sort-by]').value = 'date';
+        root.querySelector('[data-filter-direction]').value = 'desc';
+        root.querySelector('[data-filter-from]').value = '';
+        root.querySelector('[data-filter-to]').value = '';
+        render();
+    });
+}
+
 function formatTimestamp(seconds) {
     const totalSeconds = Math.max(0, Math.round(Number(seconds) || 0));
     const hours = Math.floor(totalSeconds / 3600);
@@ -976,4 +1056,17 @@ document.addEventListener('DOMContentLoaded', () => {
     bindBrandLinks();
     bindPageTransitions();
     applyRevealAnimations();
+
+    document.addEventListener('play', (event) => {
+        const activeAudio = event.target;
+        if (!(activeAudio instanceof HTMLAudioElement)) {
+            return;
+        }
+
+        document.querySelectorAll('audio').forEach((audio) => {
+            if (audio !== activeAudio && !audio.paused) {
+                audio.pause();
+            }
+        });
+    }, true);
 });

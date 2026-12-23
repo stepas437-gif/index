@@ -73,11 +73,6 @@
                 <div id="upload-message" class="message"></div>
             </article>
 
-            <article class="glass-panel panel">
-                <h3>Лента отправленных треков</h3>
-                <p class="panel-subtitle">Здесь видны все загрузки, оценки и назначенные номинации.</p>
-                <div id="my-tracks" class="list"></div>
-            </article>
         </section>
 
         <footer class="site-footer"></footer>
@@ -87,104 +82,14 @@
     <script>
         const verifyBanner = document.getElementById('verify-banner');
         const uploadMessage = document.getElementById('upload-message');
-        const tracksContainer = document.getElementById('my-tracks');
         const uploadHint = document.getElementById('upload-hint');
         const uploadForm = document.getElementById('upload-form');
-        let trackCommentsByTrackId = new Map();
-
-        function renderNominationBadges(track) {
-            const keys = trackNominationKeys(track);
-            if (!keys.length) {
-                return '';
-            }
-
-            return keys
-                .map((key) => `<span class="nomination-badge">${escapeHtml(nominationLabel(key))}</span>`)
-                .join('');
-        }
-
-        function commentsForTrack(trackId) {
-            return trackCommentsByTrackId.get(Number(trackId)) || [];
-        }
 
         function setUploadEnabled(enabled) {
             uploadForm.querySelectorAll('input, textarea, button').forEach((element) => {
                 element.disabled = !enabled;
             });
         }
-
-        function renderTrackCard(track) {
-            const score = track.lyrics
-                ? `${track.lyrics + track.sound + track.individuality + track.structure + track.vibe}/50`
-                : 'Ещё не разобран';
-
-            return `
-                <article class="track-card" id="my-track-${track.id}">
-                    <button class="track-delete-button" type="button" aria-label="Удалить трек" title="Удалить трек" onclick="deleteMyTrack(${track.id})">×</button>
-                    <div class="track-head">
-                        <img class="cover" src="/uploads/${escapeHtml(track.cover_path)}" alt="Обложка ${escapeHtml(track.title)}">
-                        <div>
-                            <h4 class="track-title">${escapeHtml(track.title)}</h4>
-                            <div class="track-meta">${escapeHtml(track.artist_name)} · ${formatDate(track.created_at)}</div>
-                            ${track.telegram_username ? `<div class="track-meta">Telegram для связи: <a class="author-link" href="https://t.me/${encodeURIComponent(track.telegram_username)}" target="_blank" rel="noreferrer">@${escapeHtml(track.telegram_username)}</a></div>` : ''}
-                            <div class="track-badges">
-                                <span class="status-badge ${track.status === 'evaluated' ? 'status-evaluated' : 'status-new'}">
-                                    ${statusLabel(track.status)}
-                                </span>
-                                ${track.status !== 'evaluated' && Number(track.queue_position) > 0 ? `<span class="queue-position-badge">№${escapeHtml(track.queue_position)} в очереди</span>` : ''}
-                                ${renderNominationBadges(track)}
-                            </div>
-                        </div>
-                    </div>
-                    <audio class="audio" id="audio-track-${track.id}" controls src="/uploads/${escapeHtml(track.file_path)}"></audio>
-                    <p class="muted">${escapeHtml(track.notes || 'Комментарий к треку не добавлен.')}</p>
-                    <div class="mini-card">
-                        <strong>${score}</strong>
-                        <span>
-                            ${track.comment ? `Комментарий стримера: ${escapeHtml(track.comment)}` : 'Комментарий стримера появится после разбора.'}
-                        </span>
-                    </div>
-                    ${trackCommentBoardMarkup(track.id, commentsForTrack(track.id))}
-                </article>
-            `;
-        }
-
-        async function loadMyTracks() {
-            try {
-                const tracks = await apiFetch('/api/my-tracks');
-                trackCommentsByTrackId = await loadTrackCommentsMap(tracks.map((track) => track.id));
-
-                if (!tracks.length) {
-                    tracksContainer.innerHTML = '<div class="empty-state">Пока пусто. Загрузи первый трек, и он появится здесь.</div>';
-                    applyRevealAnimations(tracksContainer);
-                    return;
-                }
-
-                tracksContainer.innerHTML = tracks.map(renderTrackCard).join('');
-                bindTrackCommentBoards(tracksContainer);
-                applyRevealAnimations(tracksContainer);
-            } catch (error) {
-                tracksContainer.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
-                applyRevealAnimations(tracksContainer);
-            }
-        }
-
-        async function deleteMyTrack(trackId) {
-            const card = document.getElementById(`my-track-${trackId}`);
-            const title = card?.querySelector('.track-title')?.textContent?.trim() || 'этот трек';
-            if (!window.confirm(`Удалить трек «${title}» из истории и базы данных?`)) {
-                return;
-            }
-
-            try {
-                await apiFetch(`/api/tracks/${trackId}/delete`, { method: 'POST' });
-                await loadMyTracks();
-            } catch (error) {
-                window.alert(error.message);
-            }
-        }
-
-        window.deleteMyTrack = deleteMyTrack;
 
         uploadForm.addEventListener('submit', async (event) => {
             event.preventDefault();
@@ -199,7 +104,6 @@
                 });
                 showMessage(uploadMessage, 'success', payload.message);
                 form.reset();
-                await loadMyTracks();
             } catch (error) {
                 showMessage(uploadMessage, 'error', error.message);
             }
@@ -221,16 +125,12 @@
 
             if (!user.verified) {
                 setUploadEnabled(false);
-                tracksContainer.innerHTML = '<div class="empty-state">Подтверди почту, чтобы загружать треки и видеть историю отправок.</div>';
-                applyRevealAnimations(tracksContainer);
                 return;
             }
 
             setUploadEnabled(true);
-            await loadMyTracks();
         })().catch((error) => {
-            tracksContainer.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
-            applyRevealAnimations(tracksContainer);
+            showMessage(uploadMessage, 'error', error.message);
         });
     </script>
 </body>

@@ -60,6 +60,10 @@
                         <strong id="author-evaluated-count">0</strong>
                         <span class="muted">разобрано</span>
                     </div>
+                    <div class="profile-stat">
+                        <strong id="author-average-score">—</strong>
+                        <span class="muted">средняя оценка</span>
+                    </div>
                 </div>
 
                 <div class="info-list">
@@ -78,10 +82,40 @@
                 </div>
             </aside>
 
-            <section class="glass-panel panel">
-                <h3>Загруженные треки</h3>
+            <details class="glass-panel panel collapsible-panel">
+                <summary class="collapsible-summary">
+                    <span>
+                        <span class="eyebrow">История автора</span>
+                        <strong>Загруженные треки</strong>
+                    </span>
+                </summary>
                 <div id="author-tracks" class="tracks-stack"></div>
-            </section>
+            </details>
+        </section>
+
+        <section class="profile-sections">
+            <details class="glass-panel panel collapsible-panel">
+                <summary class="collapsible-summary">
+                    <span>
+                        <span class="eyebrow">История оценок</span>
+                        <strong>Оценённые треки автора</strong>
+                    </span>
+                </summary>
+                <div id="author-evaluation-filters"></div>
+                <div class="leaderboard profile-table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Трек</th>
+                                <th>Дата загрузки</th>
+                                <th>Критерии</th>
+                                <th>Оценка</th>
+                            </tr>
+                        </thead>
+                        <tbody id="author-evaluated-body"></tbody>
+                    </table>
+                </div>
+            </details>
         </section>
 
         <footer class="site-footer"></footer>
@@ -91,7 +125,28 @@
     <script>
         const message = document.getElementById('author-message');
         const tracksRoot = document.getElementById('author-tracks');
+        const evaluatedBody = document.getElementById('author-evaluated-body');
         let trackCommentsByTrackId = new Map();
+        let evaluatedTracks = [];
+
+        function renderEvaluationRow(track) {
+            return `
+                <tr>
+                    <td><strong>${escapeHtml(track.title)}</strong></td>
+                    <td>${formatDate(track.created_at)}</td>
+                    <td><div class="table-score-details">Текст: ${track.lyrics} · Звук: ${track.sound} · Индивидуальность: ${track.individuality} · Структура: ${track.structure} · Вайб: ${track.vibe}</div></td>
+                    <td><span class="score">${Number(track.total_score || 0)}/50</span></td>
+                </tr>
+            `;
+        }
+
+        function renderEvaluatedTable() {
+            const tracks = filterEvaluationTracks(evaluatedTracks, 'author');
+            evaluatedBody.innerHTML = tracks.length
+                ? tracks.map(renderEvaluationRow).join('')
+                : '<tr><td colspan="4"><div class="empty-state">По выбранным фильтрам оценённых треков нет.</div></td></tr>';
+            applyRevealAnimations(evaluatedBody);
+        }
 
         function renderNominationBadges(track) {
             const keys = trackNominationKeys(track);
@@ -152,6 +207,7 @@
 
             const payload = await apiFetch(`/api/users/${id}`);
             const user = payload.user;
+            evaluatedTracks = payload.tracks.filter((track) => track.status === 'evaluated');
             trackCommentsByTrackId = await loadTrackCommentsMap(payload.tracks.map((track) => track.id));
 
             document.getElementById('author-heading').textContent = `Профиль автора ${user.displayName}`;
@@ -171,6 +227,10 @@
             }
             document.getElementById('author-tracks-count').textContent = String(payload.stats.tracks || 0);
             document.getElementById('author-evaluated-count').textContent = String(payload.stats.evaluated || 0);
+            document.getElementById('author-average-score').textContent = payload.stats.averageScore
+                ? `${Number(payload.stats.averageScore).toFixed(1)}/50`
+                : '—';
+            renderEvaluatedTable();
 
             if (!payload.tracks.length) {
                 tracksRoot.innerHTML = '<div class="empty-state">У этого автора пока нет загруженных треков.</div>';
@@ -184,6 +244,9 @@
         }
 
         (async () => {
+            document.getElementById('author-evaluation-filters').innerHTML = evaluationFiltersMarkup('author');
+            bindEvaluationFilters('author', renderEvaluatedTable);
+
             const user = await guardPage({
                 activePath: '',
                 roles: ['author', 'viewer', 'streamer'],
