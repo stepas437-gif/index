@@ -1,3 +1,12 @@
+// Seasonal switch: set to false after the holidays and reload the site.
+const WINTER_THEME_ENABLED = true;
+
+if (WINTER_THEME_ENABLED) {
+    document.documentElement.dataset.season = 'winter';
+} else {
+    delete document.documentElement.dataset.season;
+}
+
 const NOMINATION_LABELS = {
     best_track: 'Лучший трек',
     best_producer: 'Лучший продюсер',
@@ -54,6 +63,101 @@ const REVEAL_SELECTOR = [
 
 let revealObserver = null;
 let pageTransitionTimer = null;
+
+function initWinterSnow() {
+    if (
+        !WINTER_THEME_ENABLED ||
+        animationsReduced() ||
+        !document.body ||
+        document.querySelector('[data-winter-snow]')
+    ) {
+        return;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.className = 'winter-snow-layer';
+    canvas.dataset.winterSnow = '1';
+    canvas.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(canvas);
+
+    const context = canvas.getContext('2d', { alpha: true });
+    if (!context) {
+        canvas.remove();
+        return;
+    }
+
+    const flakes = [];
+    let width = 0;
+    let height = 0;
+    let pixelRatio = 1;
+    let animationFrame = 0;
+    let lastTime = performance.now();
+
+    const targetCount = () => Math.min(
+        160,
+        Math.max(28, Math.round((window.innerWidth * window.innerHeight) / 11500))
+    );
+
+    const makeFlake = (startAbove = false) => ({
+        x: Math.random() * width,
+        y: startAbove ? -Math.random() * height : Math.random() * height,
+        radius: 0.7 + Math.random() * 1.8,
+        speed: 12 + Math.random() * 26,
+        drift: 4 + Math.random() * 11,
+        phase: Math.random() * Math.PI * 2,
+        opacity: 0.2 + Math.random() * 0.38
+    });
+
+    const resize = () => {
+        width = window.innerWidth;
+        height = window.innerHeight;
+        pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(width * pixelRatio);
+        canvas.height = Math.round(height * pixelRatio);
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${height}px`;
+        context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+
+        const count = targetCount();
+        while (flakes.length < count) {
+            flakes.push(makeFlake());
+        }
+
+        if (flakes.length > count) {
+            flakes.length = count;
+        }
+    };
+
+    const draw = (time) => {
+        const delta = Math.min(0.05, Math.max(0, (time - lastTime) / 1000));
+        lastTime = time;
+        context.clearRect(0, 0, width, height);
+
+        flakes.forEach((flake) => {
+            flake.y += flake.speed * delta;
+            flake.x += Math.sin(time / 1000 + flake.phase) * flake.drift * delta;
+
+            if (flake.y > height + 8 || flake.x < -12 || flake.x > width + 12) {
+                Object.assign(flake, makeFlake(true));
+            }
+
+            context.fillStyle = `rgba(246, 245, 255, ${flake.opacity})`;
+            context.beginPath();
+            context.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
+            context.fill();
+        });
+
+        animationFrame = window.requestAnimationFrame(draw);
+    };
+
+    resize();
+    window.addEventListener('resize', resize, { passive: true });
+    animationFrame = window.requestAnimationFrame(draw);
+
+    window.addEventListener('pagehide', () => {
+        window.cancelAnimationFrame(animationFrame);
+    }, { once: true });
+};
 
 function animationsReduced() {
     return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1051,6 +1155,7 @@ async function guardPage(config) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    initWinterSnow();
     ensureFavicon();
     renderSiteFooter(null);
     bindBrandLinks();
